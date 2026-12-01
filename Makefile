@@ -9,6 +9,7 @@ QEMU ?= qemu-system-x86_64
 BUILD := build
 BOOT := $(BUILD)/boot.bin
 KERNEL := $(BUILD)/kernel.bin
+KERNEL_OBJECTS := $(BUILD)/kernel.o $(BUILD)/mem.o
 IMAGE := $(BUILD)/zzos.img
 
 .PHONY: all run clean
@@ -20,13 +21,13 @@ $(BUILD):
 $(BOOT): boot.asm | $(BUILD)
 	$(NASM) -f bin $< -o $@
 
-$(BUILD)/kernel.o: kernel.c | $(BUILD)
+$(BUILD)/%.o: %.c mem.h | $(BUILD)
 	$(CLANG) --target=x86_64-unknown-none-elf -std=c11 -O2 -Wall -Wextra \
 		-ffreestanding -fno-stack-protector -fno-pic -mno-red-zone \
 		-mgeneral-regs-only -c $< -o $@
 
-$(BUILD)/kernel.elf: $(BUILD)/kernel.o linker.ld
-	$(CROSS)ld -T linker.ld -o $@ $<
+$(BUILD)/kernel.elf: $(KERNEL_OBJECTS) linker.ld
+	$(CROSS)ld -T linker.ld -o $@ $(KERNEL_OBJECTS)
 
 $(KERNEL): $(BUILD)/kernel.elf
 	$(CROSS)objcopy -O binary $< $@

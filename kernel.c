@@ -1,4 +1,5 @@
 #include <stdint.h>
+#include "mem.h"
 
 enum {
     COM1 = 0x3f8,
@@ -140,7 +141,7 @@ void kernel_main(const struct e820_entry *entries, unsigned count)
     serial_write("\r\n");
     mem0 = heap.base;meml=heap.base+heap.size;
 
-    strcpy((char*)(mem0+5), "hello\0");
+    memcpy((char*)(mem0+5), "hello\0", 6);
     serial_write((char*)(mem0+5));
 
 
