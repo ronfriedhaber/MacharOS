@@ -73,9 +73,8 @@ static void print_mac(void)
     dbg_serial_write("\r\n");
 }
 
-static void run_command(KvStore *store, char *line, size_t line_size)
+static void run_command(KvStore *store, char *line)
 {
-    char *scratch = line;
     char *command = next_word(&line);
     if (!*command) {
         return;
@@ -88,10 +87,9 @@ static void run_command(KvStore *store, char *line, size_t line_size)
         }
         if (!*name || !*line) {
             dbg_serial_write("usage: set KEY VALUE\r\n");
-        } else if (kvstore_set(store, name, line)) {
-            dbg_serial_write("ok\r\n");
         } else {
-            dbg_serial_write("store full\r\n");
+            dbg_serial_write(kvstore_update(store, name, line));
+            dbg_serial_write("\r\n");
         }
     } else if (word_equals(command, "get")) {
         if (!*name || *next_word(&line)) {
@@ -104,7 +102,7 @@ static void run_command(KvStore *store, char *line, size_t line_size)
     } else if (word_equals(command, "save")) {
         if (*name) {
             dbg_serial_write("usage: save\r\n");
-        } else if (kvstore_save(store, scratch, line_size)) {
+        } else if (kvstore_save(store)) {
             dbg_serial_write("saved\r\n");
         } else {
             dbg_serial_write("save failed\r\n");
@@ -158,7 +156,7 @@ void devshell_run(KvStore *store, char *line, size_t line_size)
                 dbg_serial_write("line too long\r\n");
             } else {
                 line[length] = '\0';
-                run_command(store, line, line_size);
+                run_command(store, line);
             }
             length = 0;
             too_long = false;

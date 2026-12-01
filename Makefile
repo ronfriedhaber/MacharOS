@@ -59,7 +59,7 @@ $(BUILD)/enet.o: mem.h
 ifeq ($(NETWORK),1)
 $(BUILD)/kernel.o $(BUILD)/devshell.o $(BUILD)/serverd.o: serverd.h
 $(BUILD)/serverd.o $(BUILD)/lwip_port/platform.o: $(LWIP_HEADERS) Makefile
-$(BUILD)/serverd.o: enet.h mem.h kvstore.h
+$(BUILD)/serverd.o: enet.h mem.h kvsave.h kvstore.h
 
 $(BUILD)/lwip-obj/%.o: $(LWIP_DIR)/src/%.c $(LWIP_HEADERS) Makefile
 	mkdir -p $(dir $@)

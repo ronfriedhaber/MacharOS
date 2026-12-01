@@ -1,5 +1,6 @@
 #include "serverd.h"
 #include "enet.h"
+#include "kvsave.h"
 #include "lwip_port/platform.h"
 #include "lwip/etharp.h"
 #include "lwip/init.h"
@@ -62,7 +63,7 @@ static const char *execute(char *line)
         if (!*key || !*value) {
             return "usage: set KEY VALUE";
         }
-        return kvstore_set(kv, key, value) ? "ok" : "store full";
+        return kvstore_update(kv, key, value);
     }
     if (equals(command, "get")) {
         if (!*key || *skip_spaces(line)) {

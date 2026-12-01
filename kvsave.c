@@ -14,6 +14,8 @@ typedef struct {
 
 static const uint64_t snapshot_magic = 0x00317653534f5a5aull;
 static const uint32_t hash_seed = 2166136261u;
+static size_t snapshot_limit;
+static bool autosave;
 
 static uint32_t hash_bytes(uint32_t hash, const unsigned char *data, size_t bytes)
 {
@@ -52,7 +54,7 @@ static bool read_payload(uint64_t start, uint64_t slot_blocks, const Snapshot *h
 {
     uint64_t remaining = header->length;
     size_t block_size = nvme_block_size();
-    if (header->magic != snapshot_magic || !header->generation ||
+    if (!block_size || header->magic != snapshot_magic || !header->generation ||
         header->header_hash != header_hash(header) ||
         remaining / block_size + (remaining % block_size != 0) >= slot_blocks ||
         (output && remaining > capacity)) {
@@ -106,7 +108,9 @@ static bool restore_entries(KvStore *store, char *data, size_t length)
 
 bool kvstore_restore(KvStore *store, void *scratch, size_t bytes)
 {
-    if (store->count || !scratch || !nvme_init()) {
+    snapshot_limit = bytes;
+    autosave = nvme_init();
+    if (store->count || !scratch || !autosave) {
         return false;
     }
     uint64_t slot_blocks = nvme_block_count() / 2;
@@ -126,7 +130,7 @@ bool kvstore_restore(KvStore *store, void *scratch, size_t bytes)
     return false;
 }
 
-static bool encode(const KvStore *store, unsigned char *data, size_t bytes, size_t *length)
+static bool snapshot_size(const KvStore *store, size_t *length)
 {
     *length = 0;
     for (size_t i = 0; i < store->count; ++i) {
@@ -134,20 +138,54 @@ static bool encode(const KvStore *store, unsigned char *data, size_t bytes, size
         for (unsigned part = 0; part < 2; ++part) {
             const char *text = strings[part];
             do {
-                if (*length == bytes) {
+                if (*length == snapshot_limit) {
                     return false;
                 }
-                data[(*length)++] = *text;
+                ++(*length);
             } while (*text++);
         }
     }
     return true;
 }
 
-bool kvstore_save(const KvStore *store, void *scratch, size_t bytes)
+static bool write_payload(const KvStore *store, uint64_t lba, size_t block_size,
+                          uint32_t *hash)
+{
+    unsigned char block[MAX_BLOCK_SIZE];
+    size_t used = 0;
+    *hash = hash_seed;
+
+    for (size_t i = 0; i < store->count; ++i) {
+        const char *strings[] = {store->entries[i].key, store->entries[i].value};
+        for (unsigned part = 0; part < 2; ++part) {
+            const char *text = strings[part];
+            do {
+                block[used++] = *text;
+                if (used == block_size) {
+                    *hash = hash_bytes(*hash, block, used);
+                    if (!nvme_write(lba++, block, sizeof block)) {
+                        return false;
+                    }
+                    used = 0;
+                }
+            } while (*text++);
+        }
+    }
+
+    if (!used) {
+        return true;
+    }
+    *hash = hash_bytes(*hash, block, used);
+    for (size_t i = used; i < block_size; ++i) {
+        block[i] = 0;
+    }
+    return nvme_write(lba, block, sizeof block);
+}
+
+bool kvstore_save(const KvStore *store)
 {
     size_t length;
-    if (!scratch || !encode(store, scratch, bytes, &length) || !nvme_init()) {
+    if (!autosave || !nvme_block_size() || !snapshot_size(store, &length)) {
         return false;
     }
     size_t block_size = nvme_block_size();
@@ -180,19 +218,8 @@ bool kvstore_save(const KvStore *store, void *scratch, size_t bytes)
     }
     uint64_t start = generation ? (newest ^ 1u) * slot_blocks : 0;
 
-    const unsigned char *data = scratch;
-    unsigned char block[MAX_BLOCK_SIZE];
-    for (size_t offset = 0; offset < length; offset += block_size) {
-        size_t chunk = length - offset < block_size ? length - offset : block_size;
-        memcpy(block, data + offset, chunk);
-        for (size_t i = chunk; i < block_size; ++i) {
-            block[i] = 0;
-        }
-        if (!nvme_write(start + 1 + offset / block_size, block, sizeof block)) {
-            return false;
-        }
-    }
-    if (!nvme_flush()) {
+    uint32_t payload_hash;
+    if (!write_payload(store, start + 1, block_size, &payload_hash) || !nvme_flush()) {
         return false;
     }
 
@@ -200,12 +227,24 @@ bool kvstore_save(const KvStore *store, void *scratch, size_t bytes)
         .magic = snapshot_magic,
         .generation = generation + 1,
         .length = length,
-        .payload_hash = hash_bytes(hash_seed, data, length),
+        .payload_hash = payload_hash,
     };
     header.header_hash = header_hash(&header);
+    unsigned char block[MAX_BLOCK_SIZE];
     for (size_t i = 0; i < block_size; ++i) {
         block[i] = 0;
     }
     memcpy(block, &header, sizeof header);
     return nvme_write(start, block, sizeof block) && nvme_flush();
+}
+
+const char *kvstore_update(KvStore *store, const char *key, const char *value)
+{
+    if (!kvstore_set(store, key, value)) {
+        return "store full";
+    }
+    if (autosave && !kvstore_save(store)) {
+        return "save failed (update is in RAM)";
+    }
+    return "ok";
 }
