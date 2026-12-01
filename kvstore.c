@@ -55,7 +55,7 @@ static bool replace_value(KvStore *store, size_t index, const char *value,
     // Keep the end of this value fixed and shift the packed strings below it.
     char *next = old + old_size - new_size;
     ptrdiff_t shift = next - old;
-    char *start = store->strings;
+    char *start = store->string_top;
     size_t prefix_size = old - start;
 
     if (shift < 0) {
@@ -81,7 +81,7 @@ static bool replace_value(KvStore *store, size_t index, const char *value,
         }
     }
     store->entries[index].value = next;
-    store->strings += shift;
+    store->string_top += shift;
     return true;
 }
 
@@ -90,12 +90,12 @@ void kvstore_init(KvStore *store, void *memory, size_t bytes)
     size_t alignment = _Alignof(KvEntry);
     size_t padding = (alignment - (uintptr_t)memory % alignment) % alignment;
     store->entries = NULL;
-    store->strings = NULL;
+    store->string_top = NULL;
     store->count = 0;
 
     if (memory && bytes >= padding) {
         store->entries = (KvEntry *)((char *)memory + padding);
-        store->strings = (char *)memory + bytes;
+        store->string_top = (char *)memory + bytes;
     }
 }
 
@@ -105,8 +105,8 @@ bool kvstore_set(KvStore *store, const char *key, const char *value)
         return false;
     }
 
-    // The entry array grows forward and the packed strings grow backward.
-    size_t free_bytes = store->strings - ((char *)store->entries + store->count * sizeof(KvEntry));
+    char *entry_end = (char *)store->entries + store->count * sizeof(KvEntry);
+    size_t free_bytes = store->string_top - entry_end;
     size_t index = find_key(store, key);
     size_t value_size = string_size(value);
     if (index < store->count) {
@@ -119,10 +119,10 @@ bool kvstore_set(KvStore *store, const char *key, const char *value)
         return false;
     }
 
-    store->strings -= key_size;
-    char *key_copy = memcpy(store->strings, key, key_size);
-    store->strings -= value_size;
-    char *value_copy = memcpy(store->strings, value, value_size);
+    store->string_top -= key_size;
+    char *key_copy = memcpy(store->string_top, key, key_size);
+    store->string_top -= value_size;
+    char *value_copy = memcpy(store->string_top, value, value_size);
     store->entries[store->count++] = (KvEntry){key_copy, value_copy};
     return true;
 }

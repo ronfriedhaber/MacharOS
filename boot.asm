@@ -18,22 +18,38 @@ start:
     mov sp, 0x7c00
     cld
 
-    ; Zero the kernel's 64 KiB region, including .bss.
-    mov ax, 0x1000
-    mov es, ax
+    ; Clear 0x10000–0x6ffff, including the kernel's .bss.
     xor ax, ax
+    mov bx, 0x1000
+.clear:
+    mov es, bx
     xor di, di
     mov cx, 0x8000
     rep stosw
+    add bx, 0x1000
+    cmp bx, 0x7000
+    jb .clear
     mov es, ax
 
-    ; Read sectors 1–64 to 0x10000. DL is the BIOS drive number.
+    ; Read four 32 KiB chunks to 0x10000. DL is the BIOS drive number.
+    mov bp, 4
+.read:
+    push bp
+    push dx
+    push ds
     mov si, disk_packet
     mov ah, 0x42
     sti
     int 0x13
     cli
+    pop ds
+    pop dx
+    pop bp
     jc disk_error
+    add word [disk_packet + 6], 0x800
+    add word [disk_packet + 8], 64
+    dec bp
+    jnz .read
 
     call read_memory_map
 

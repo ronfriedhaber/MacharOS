@@ -9,10 +9,10 @@ SECTIONS
     }
     .rodata : { *(.rodata .rodata.*) }
     .data : { *(.data .data.*) }
-    ASSERT(. <= 0x18000, "Kernel exceeds the 32 KiB disk load")
+    ASSERT(. <= 0x30000, "Kernel exceeds the 128 KiB disk load")
 
     .bss : { *(.bss .bss.*) *(COMMON) }
-    ASSERT(. <= 0x20000, "Kernel BSS exceeds the cleared region")
+    ASSERT(. <= 0x70000, "Kernel BSS exceeds the cleared region")
 
     /DISCARD/ : { *(.eh_frame*) *(.comment) *(.note*) }
 }

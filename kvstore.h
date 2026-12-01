@@ -10,8 +10,8 @@ typedef struct {
 } KvEntry;
 
 typedef struct {
-    KvEntry *entries;
-    char *strings;
+    KvEntry *entries;  // Starts at the aligned buffer beginning and grows upward.
+    char *string_top; // Starts at the buffer end and grows downward.
     size_t count;
 } KvStore;
 
