@@ -9,7 +9,8 @@ QEMU ?= qemu-system-x86_64
 BUILD := build
 BOOT := $(BUILD)/boot.bin
 KERNEL := $(BUILD)/kernel.bin
-KERNEL_OBJECTS := $(BUILD)/kernel.o $(BUILD)/mem.o $(BUILD)/e820.o $(BUILD)/dbg.o
+KERNEL_OBJECTS := $(BUILD)/kernel.o $(BUILD)/mem.o $(BUILD)/e820.o $(BUILD)/dbg.o \
+	$(BUILD)/kvstore.o $(BUILD)/devshell.o
 IMAGE := $(BUILD)/zzos.img
 
 .PHONY: all run clean
@@ -21,9 +22,11 @@ $(BUILD):
 $(BOOT): boot.asm | $(BUILD)
 	$(NASM) -f bin $< -o $@
 
-$(BUILD)/kernel.o $(BUILD)/mem.o: mem.h
+$(BUILD)/mem.o $(BUILD)/kvstore.o: mem.h
 $(BUILD)/kernel.o $(BUILD)/e820.o: e820.h
-$(BUILD)/kernel.o $(BUILD)/dbg.o: dbg.h
+$(BUILD)/kernel.o $(BUILD)/dbg.o $(BUILD)/devshell.o: dbg.h
+$(BUILD)/kernel.o $(BUILD)/kvstore.o $(BUILD)/devshell.o: kvstore.h
+$(BUILD)/kernel.o $(BUILD)/devshell.o: devshell.h
 
 $(BUILD)/%.o: %.c | $(BUILD)
 	$(CLANG) --target=x86_64-unknown-none-elf -std=c11 -O2 -Wall -Wextra \

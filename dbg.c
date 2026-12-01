@@ -6,9 +6,9 @@ void dbg_serial_write(const char *text)
     static int initialized;
 
     if (!initialized) {
-        // Disable UART interrupts and set 115200 baud, 8N1.
+        // Disable UART interrupts, set 115200 baud (8N1), and enable the FIFO.
         static const unsigned char settings[][2] = {
-            {1, 0x00}, {3, 0x80}, {0, 0x01}, {1, 0x00}, {3, 0x03},
+            {1, 0x00}, {3, 0x80}, {0, 0x01}, {1, 0x00}, {3, 0x03}, {2, 0x01},
         };
 
         for (unsigned i = 0; i < sizeof settings / sizeof settings[0]; ++i) {
