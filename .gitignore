@@ -1,3 +1,5 @@
 /build/
 /lwip/
+/sqlite/
 .*.s[a-w][a-z]
+.DS_Store

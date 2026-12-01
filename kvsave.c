@@ -16,6 +16,9 @@ static const uint64_t snapshot_magic = 0x00317653534f5a5aull;
 static const uint32_t hash_seed = 2166136261u;
 static size_t snapshot_limit;
 static bool autosave;
+static bool disk_writable;
+static unsigned next_slot;
+static uint64_t generation;
 
 static uint32_t hash_bytes(uint32_t hash, const unsigned char *data, size_t bytes)
 {
@@ -37,27 +40,24 @@ static bool read_header(uint64_t start, Snapshot *header, bool *blank)
         return false;
     }
     memcpy(header, block, sizeof *header);
-    if (blank) {
-        *blank = true;
-        for (size_t i = 0; i < nvme_block_size(); ++i) {
-            if (block[i]) {
-                *blank = false;
-                break;
-            }
+    *blank = true;
+    for (size_t i = 0; i < nvme_block_size(); ++i) {
+        if (block[i]) {
+            *blank = false;
+            break;
         }
     }
     return true;
 }
 
 static bool read_payload(uint64_t start, uint64_t slot_blocks, const Snapshot *header,
-                         unsigned char *output, size_t capacity, bool *read_failed)
+                         unsigned char *output, bool *read_failed)
 {
     uint64_t remaining = header->length;
     size_t block_size = nvme_block_size();
     if (!block_size || header->magic != snapshot_magic || !header->generation ||
         header->header_hash != header_hash(header) ||
-        remaining / block_size + (remaining % block_size != 0) >= slot_blocks ||
-        (output && remaining > capacity)) {
+        remaining / block_size + (remaining % block_size != 0) >= slot_blocks) {
         return false;
     }
 
@@ -66,9 +66,7 @@ static bool read_payload(uint64_t start, uint64_t slot_blocks, const Snapshot *h
     while (remaining) {
         size_t length = remaining < block_size ? (size_t)remaining : block_size;
         if (!nvme_read(++start, block, sizeof block)) {
-            if (read_failed) {
-                *read_failed = true;
-            }
+            *read_failed = true;
             return false;
         }
         hash = hash_bytes(hash, block, length);
@@ -110,24 +108,43 @@ bool kvstore_restore(KvStore *store, void *scratch, size_t bytes)
 {
     snapshot_limit = bytes;
     autosave = nvme_init();
+    disk_writable = false;
+    next_slot = 0;
+    generation = 0;
     if (store->count || !scratch || !autosave) {
         return false;
     }
     uint64_t slot_blocks = nvme_block_count() / 2;
     Snapshot headers[2];
-    if (slot_blocks < 2 || !read_header(0, &headers[0], NULL) ||
-        !read_header(slot_blocks, &headers[1], NULL)) {
+    bool blank[2];
+    if (slot_blocks < 2 || !read_header(0, &headers[0], &blank[0]) ||
+        !read_header(slot_blocks, &headers[1], &blank[1])) {
         return false;
     }
 
+    bool read_failed = false;
+    bool restored = false;
     unsigned slot = headers[1].generation > headers[0].generation;
     for (unsigned i = 0; i < 2; ++i, slot ^= 1) {
-        if (read_payload(slot * slot_blocks, slot_blocks, &headers[slot], scratch, bytes, NULL) &&
-            restore_entries(store, scratch, headers[slot].length)) {
-            return true;
+        Snapshot *header = &headers[slot];
+        void *output = header->length <= bytes ? scratch : NULL;
+        if (!read_payload(slot * slot_blocks, slot_blocks, header, output, &read_failed)) {
+            continue;
+        }
+        if (!generation) {
+            generation = header->generation;
+            next_slot = slot ^ 1u;
+        }
+        if (output && restore_entries(store, output, header->length)) {
+            restored = true;
+            break;
         }
     }
-    return false;
+
+    bool known_disk = (blank[0] || headers[0].magic == snapshot_magic) &&
+                      (blank[1] || headers[1].magic == snapshot_magic);
+    disk_writable = !read_failed && (generation || known_disk);
+    return restored;
 }
 
 static bool snapshot_size(const KvStore *store, size_t *length)
@@ -185,39 +202,17 @@ static bool write_payload(const KvStore *store, uint64_t lba, size_t block_size,
 bool kvstore_save(const KvStore *store)
 {
     size_t length;
-    if (!autosave || !nvme_block_size() || !snapshot_size(store, &length)) {
+    size_t block_size = nvme_block_size();
+    if (!disk_writable || !block_size || generation == UINT64_MAX ||
+        !snapshot_size(store, &length)) {
         return false;
     }
-    size_t block_size = nvme_block_size();
     uint64_t slot_blocks = nvme_block_count() / 2;
     if (slot_blocks < 2 || length / block_size + (length % block_size != 0) >= slot_blocks) {
         return false;
     }
 
-    Snapshot headers[2];
-    bool blank[2];
-    if (!read_header(0, &headers[0], &blank[0]) ||
-        !read_header(slot_blocks, &headers[1], &blank[1])) {
-        return false;
-    }
-    bool read_failed = false;
-    bool first_valid = read_payload(0, slot_blocks, &headers[0], NULL, 0, &read_failed);
-    bool second_valid = read_payload(slot_blocks, slot_blocks, &headers[1], NULL, 0, &read_failed);
-    if (read_failed) {
-        return false;
-    }
-    if (!first_valid && !second_valid &&
-        ((!blank[0] && headers[0].magic != snapshot_magic) ||
-         (!blank[1] && headers[1].magic != snapshot_magic))) {
-        return false;
-    }
-    unsigned newest = second_valid && (!first_valid || headers[1].generation > headers[0].generation);
-    uint64_t generation = first_valid || second_valid ? headers[newest].generation : 0;
-    if (generation == UINT64_MAX) {
-        return false;
-    }
-    uint64_t start = generation ? (newest ^ 1u) * slot_blocks : 0;
-
+    uint64_t start = next_slot * slot_blocks;
     uint32_t payload_hash;
     if (!write_payload(store, start + 1, block_size, &payload_hash) || !nvme_flush()) {
         return false;
@@ -235,7 +230,12 @@ bool kvstore_save(const KvStore *store)
         block[i] = 0;
     }
     memcpy(block, &header, sizeof header);
-    return nvme_write(start, block, sizeof block) && nvme_flush();
+    if (!nvme_write(start, block, sizeof block) || !nvme_flush()) {
+        return false;
+    }
+    generation = header.generation;
+    next_slot ^= 1u;
+    return true;
 }
 
 const char *kvstore_update(KvStore *store, const char *key, const char *value)

@@ -1,0 +1,17 @@
+ENTRY(sqlite_entry)
+PHDRS {
+    text PT_LOAD FLAGS(5);
+    data PT_LOAD FLAGS(6);
+    note PT_NOTE FLAGS(4);
+}
+SECTIONS {
+    . = 0x100000;
+    .note.Xen : { *(.note.Xen) } :text :note
+    .text : { *(.text .text.*) } :text
+    .rodata : { *(.rodata .rodata.*) } :text
+    . = ALIGN(4096);
+    .data : { *(.data .data.*) } :data
+    .bss : { *(.bss .bss.*) *(COMMON) } :data
+    ASSERT(. <= 0x800000, "SQLite kernel exceeds its identity map")
+    /DISCARD/ : { *(.comment) *(.eh_frame*) *(.note.GNU-stack) }
+}
