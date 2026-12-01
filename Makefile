@@ -1,0 +1,44 @@
+.DEFAULT_GOAL := all
+.DELETE_ON_ERROR:
+
+NASM ?= nasm
+CLANG ?= clang
+CROSS ?= x86_64-elf-
+QEMU ?= qemu-system-x86_64
+
+BUILD := build
+BOOT := $(BUILD)/boot.bin
+KERNEL := $(BUILD)/kernel.bin
+IMAGE := $(BUILD)/zzos.img
+
+.PHONY: all run clean
+all: $(IMAGE)
+
+$(BUILD):
+	mkdir -p $@
+
+$(BOOT): boot.asm | $(BUILD)
+	$(NASM) -f bin $< -o $@
+
+$(BUILD)/kernel.o: kernel.c | $(BUILD)
+	$(CLANG) --target=x86_64-unknown-none-elf -std=c11 -O2 -Wall -Wextra \
+		-ffreestanding -fno-stack-protector -fno-pic -mno-red-zone \
+		-mgeneral-regs-only -c $< -o $@
+
+$(BUILD)/kernel.elf: $(BUILD)/kernel.o linker.ld
+	$(CROSS)ld -T linker.ld -o $@ $<
+
+$(KERNEL): $(BUILD)/kernel.elf
+	$(CROSS)objcopy -O binary $< $@
+
+$(IMAGE): $(BOOT) $(KERNEL)
+	dd if=/dev/zero of=$@ bs=512 count=65
+	dd if=$(BOOT) of=$@ conv=notrunc
+	dd if=$(KERNEL) of=$@ bs=512 seek=1 conv=notrunc
+
+run: $(IMAGE)
+	$(QEMU) -machine pc,accel=tcg -drive format=raw,file=$(IMAGE) \
+		-display none -monitor none -serial stdio -no-reboot
+
+clean:
+	rm -rf $(BUILD)
